@@ -2251,18 +2251,42 @@ async function fnIgnorar(exId){ try{ await api('finConciliar',{extratoId:exId,ig
 function fnBuscarLanc(exId){
   const e=fin().extrato.find(x=>x.ID===exId); const tipo=(+e.VALOR)>=0?'RECEBER':'PAGAR', v=Math.abs(+e.VALOR), d=isoBR(e.DATA);
   const dist=l=>Math.abs((+l.VALOR)-v)/Math.max(v,1)*100+Math.abs((new Date(isoBR(l.VENCIMENTO)||d)-new Date(d))/864e5)/30;
-  const L=fin().lanc.filter(l=>l.STATUS!=='QUITADO'&&l.TIPO===tipo).sort((a,b)=>dist(a)-dist(b)); FN.buscaEx={id:exId,v};
+  const L=fin().lanc.filter(l=>l.STATUS!=='QUITADO'&&l.TIPO===tipo).sort((a,b)=>dist(a)-dist(b));
+  FN.buscaEx={id:exId,v}; FN.buscaL=L; FN.buscaSel=new Set(); FN.bf={q:'',de:'',ate:'',cat:'',cc:'',vmin:'',vmax:'',exato:false};
+  const cats=[...new Set(L.map(l=>String(l.CATEGORIA||'').trim()).filter(Boolean))].sort((x,y)=>x.localeCompare(y,'pt-BR'));
+  const ccs=[...new Set(L.flatMap(l=>fnCCParse(l.CENTRO_CUSTO).map(c=>c.nome)).filter(Boolean))].sort((x,y)=>x.localeCompare(y,'pt-BR'));
+  const up_=(k,val)=>`FN.bf.${k}=${val};fnBuscaRender()`;
   modal(`<div class="mh"><h3>Conciliar: ${esc(e.DATA)} · ${fnVal(+e.VALOR)}</h3><button class="btn ghost" onclick="fecharModal()">✕</button></div>
   <p class="small muted" style="margin-top:0">${esc(e.DESCRICAO)} — clique em <b>Conciliar</b> num lançamento, ou <b>marque vários</b> (ex.: um pagamento no banco que quitou vários boletos) e use "Conciliar marcados". A soma dos marcados precisa bater com o valor do extrato.</p>
-  <div class="row" style="gap:8px;align-items:center;margin-bottom:8px"><input type="search" placeholder="Buscar nome, NF, valor…" style="flex:1" oninput="const q=semAcento(this.value);document.querySelectorAll('#fnBusca tr').forEach(t=>t.style.display=semAcento(t.innerText).includes(q)?'':'none')">
+  <div class="sl-filtros" style="margin-bottom:6px">
+    <input type="search" id="fnBuscaQ" placeholder="Buscar nome, descrição, categoria, NF, valor…" style="flex:1;min-width:240px" oninput="FN.bf.q=this.value;clearTimeout(window._bq);window._bq=setTimeout(fnBuscaRender,200)">
+    <span class="small muted">venc. de</span><input type="date" onchange="${up_('de','this.value')}"><span class="small muted">a</span><input type="date" onchange="${up_('ate','this.value')}">
+    <select onchange="${up_('cat','this.value')}" style="max-width:200px"><option value="">Categoria: todas</option>${cats.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>
+    <select onchange="${up_('cc','this.value')}" style="max-width:200px"><option value="">Centro de custo: todos</option>${ccs.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>
+    <span class="small muted">valor de</span><input inputmode="decimal" placeholder="0,00" style="width:90px" oninput="${up_('vmin','this.value')}"><span class="small muted">a</span><input inputmode="decimal" placeholder="0,00" style="width:90px" oninput="${up_('vmax','this.value')}">
+    <label class="fnd-rd" style="margin:0"><input type="checkbox" onchange="${up_('exato','this.checked')}"> só valor igual ao extrato (${fR(v)})</label>
+  </div>
+  <div class="row" style="gap:8px;align-items:center;margin-bottom:8px"><span id="fnBuscaQtd" class="small muted"></span><span class="sp"></span>
     <span id="fnBuscaSoma" class="small"></span><button class="btn" id="fnBuscaBt" disabled onclick="fnConciliarVarios()">✓ Conciliar marcados</button></div>
-  <div class="tw sl-tab" style="max-height:55vh"><table><thead><tr><th></th><th>Vencimento</th><th>Nome</th><th>Descrição</th><th>NF</th><th>Categoria</th><th class="n">Valor</th><th></th></tr></thead><tbody id="fnBusca">
-  ${L.slice(0,500).map(l=>`<tr><td class="c"><input type="checkbox" class="fn-bck" data-id="${esc(l.ID)}" data-v="${+l.VALOR||0}" onchange="fnBuscaSoma()"></td><td>${esc(l.VENCIMENTO)}</td><td><b>${esc(l.NOME)}</b></td><td>${esc(l.DESCRICAO)}</td><td>${esc(l.NOTA_FISCAL)}</td><td>${esc(l.CATEGORIA)}</td><td class="n">${fR(+l.VALOR)}${Math.abs((+l.VALOR)-v)>0.011?' <span class="warn small">≠</span>':''}</td><td><button class="btn sm" onclick="fnConciliar('${esc(exId)}','${esc(l.ID)}')">Conciliar</button></td></tr>`).join('')||'<tr><td colspan="8" class="muted">Nenhuma conta em aberto deste tipo.</td></tr>'}
-  </tbody></table></div>`);
+  <div class="tw sl-tab" style="max-height:52vh"><table><thead><tr><th></th><th>Vencimento</th><th>Nome</th><th>Descrição</th><th>NF</th><th>Categoria</th><th>Centro de custo</th><th class="n">Valor</th><th></th></tr></thead><tbody id="fnBusca"></tbody></table></div>`);
+  fnBuscaRender(); setTimeout(()=>{ const q=document.getElementById('fnBuscaQ'); if(q) q.focus(); },50);
 }
-function fnBuscaSoma(){ const ck=[...document.querySelectorAll('.fn-bck:checked')]; const t=ck.reduce((s,c)=>s+(+c.dataset.v),0), v=FN.buscaEx.v; const ok=ck.length>1&&Math.abs(t-v)<=0.011;
-  document.getElementById('fnBuscaSoma').innerHTML=ck.length?`${ck.length} marcado(s): <b class="${ok?'ok':'bad'}">${fR(t)}</b> de ${fR(v)}${ok?' ✓':' — diferença '+fR(v-t)}`:''; document.getElementById('fnBuscaBt').disabled=!ok; }
-function fnConciliarVarios(){ const ids=[...document.querySelectorAll('.fn-bck:checked')].map(c=>c.dataset.id); const exId=FN.buscaEx.id; fecharModal();
+// filtra a lista inteira de contas em aberto (antes a busca só olhava as 500 primeiras já desenhadas)
+function fnBuscaRender(){ const f=FN.bf, v=FN.buscaEx.v, exId=FN.buscaEx.id, q=semAcento(f.q||'').trim(), mn=numBR(f.vmin), mx=numBR(f.vmax);
+  const R=FN.buscaL.filter(l=>{ const val=+l.VALOR||0, vi=isoBR(l.VENCIMENTO);
+    if(f.de&&(!vi||vi<f.de)) return false; if(f.ate&&(!vi||vi>f.ate)) return false;
+    if(f.cat&&String(l.CATEGORIA||'').trim()!==f.cat) return false;
+    if(f.cc&&!fnCCParse(l.CENTRO_CUSTO).some(c=>c.nome===f.cc)) return false;
+    if(mn&&val<mn-0.001) return false; if(mx&&val>mx+0.001) return false; if(f.exato&&Math.abs(val-v)>0.011) return false;
+    if(q&&!semAcento([l.NOME,l.DESCRICAO,l.CATEGORIA,l.NOTA_FISCAL,l.CENTRO_CUSTO,l.VENCIMENTO,fN(val,2),String(val)].join(' ')).includes(q)) return false;
+    return true; });
+  const lim=500, tb=document.getElementById('fnBusca'); if(!tb) return;
+  tb.innerHTML=R.slice(0,lim).map(l=>`<tr><td class="c"><input type="checkbox" class="fn-bck" data-id="${esc(l.ID)}" data-v="${+l.VALOR||0}" ${FN.buscaSel.has(String(l.ID))?'checked':''} onchange="this.checked?FN.buscaSel.add(this.dataset.id):FN.buscaSel.delete(this.dataset.id);fnBuscaSoma()"></td><td>${esc(l.VENCIMENTO)}</td><td><b>${esc(l.NOME)}</b></td><td>${esc(l.DESCRICAO)}</td><td>${esc(l.NOTA_FISCAL)}</td><td>${esc(l.CATEGORIA)}</td><td class="small">${esc(fnCCParse(l.CENTRO_CUSTO).map(c=>c.nome).join(', '))}</td><td class="n">${fR(+l.VALOR)}${Math.abs((+l.VALOR)-v)>0.011?' <span class="warn small">≠</span>':''}</td><td><button class="btn sm" onclick="fnConciliar('${esc(exId)}','${esc(l.ID)}')">Conciliar</button></td></tr>`).join('')
+    ||`<tr><td colspan="9" class="muted">${FN.buscaL.length?'Nenhum lançamento com esses filtros.':'Nenhuma conta em aberto deste tipo.'}</td></tr>`;
+  const q2=document.getElementById('fnBuscaQtd'); if(q2) q2.textContent=`${R.length} lançamento(s) em aberto${R.length>lim?` — mostrando os ${lim} mais próximos do valor/data do extrato`:''}`; fnBuscaSoma(); }
+function fnBuscaSoma(){ const ids=[...FN.buscaSel], M=new Map(FN.buscaL.map(l=>[String(l.ID),+l.VALOR||0])); const t=ids.reduce((s,i)=>s+(M.get(i)||0),0), v=FN.buscaEx.v; const ok=ids.length>1&&Math.abs(t-v)<=0.011;
+  document.getElementById('fnBuscaSoma').innerHTML=ids.length?`${ids.length} marcado(s): <b class="${ok?'ok':'bad'}">${fR(t)}</b> de ${fR(v)}${ok?' ✓':' — diferença '+fR(v-t)}`:''; document.getElementById('fnBuscaBt').disabled=!ok; }
+function fnConciliarVarios(){ const ids=[...FN.buscaSel]; /* marcados continuam valendo mesmo se um filtro esconder a linha */ const exId=FN.buscaEx.id; fecharModal();
   fnBg('finConciliar',{extratoId:exId,lancIds:ids},{rotulo:`Conciliar 1 linha do extrato com ${ids.length} lançamentos`,
     local:()=>{ const F=fin(); const e=F.extrato.find(x=>x.ID===exId); if(e) e.LANC_ID=ids.join(','); ids.forEach(id=>{ const l=F.lanc.find(x=>x.ID===id); if(l){ l.STATUS='QUITADO'; l.DATA_PAGAMENTO=e&&e.DATA; l.VALOR_PAGO=+l.VALOR; l.EXTRATO_ID=exId; } }); }});
   toast(`${ids.length} lançamentos conciliados com a linha do extrato — gravando no Google`,4000); }
