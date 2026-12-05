@@ -96,6 +96,7 @@ td.lg-obs input:hover,td.lg-obs input:focus{border-color:var(--line);background:
 .okb.sm{height:22px;min-width:40px;font-size:11.5px;border-radius:6px;padding:0 6px}
 .sl-filtros{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
 .dc-chq.dc-bol{cursor:default}
+.fa-grupo td{background:var(--card2,#f3efe7)}
 /* Financeiro: o título da tela (Financeiro · Relatórios / Contas a receber / + Agendar…) também fica fixo */
 .fn-top{position:sticky;top:var(--hdTop,0px);z-index:16;background:var(--bg);padding-top:6px;padding-bottom:6px;margin-top:-6px}
 /* relatórios: filtros + cabeçalho da tabela ficam fixos ao rolar */
@@ -1792,28 +1793,57 @@ async function faSalvarInicio(id,el){
   try{ await api('salvarInicioPedido',{id,inicio:v}); toast(v?'1º pagamento em '+mesNome(v):'Início automático (pela data do pedido)'); }
   catch(e){ p.INICIO_PAGTO=antes; faAtualizar(); toast('Erro: '+e.message,6000); }
 }
+// ===== PEDIDOS A FATURAR =====
+// TOTAL = contas a pagar EM ABERTO de produtos e transportadoras (valor real, pelo vencimento)
+//       + estimativa dos pedidos que ainda não chegaram (valor do pedido dividido pelo prazo).
+// Quando a NF de um fornecedor é lançada em contas a pagar para uma filial, a estimativa do pedido DAQUELA filial sai
+// (o valor real entra em "Pedidos já lançados") — muitas vezes o pedido é de 10.000 e faturam 8.000.
+const faNN=t=>semAcento(String(t||'')).toUpperCase().replace(/[^A-Z0-9]/g,'');
+function faFilNome(key){ const [num,cnpj]=String(key||'').split('|'); const F=(S.dados.filiais||[]);
+  const f=F.find(x=>cnpj&&soDig(x.CNPJ)===cnpj)||F.find(x=>num&&String(x.NUMERO).trim()===num)||F.find(x=>num&&soDig(num).length>=4&&soDig(x.CNPJ).endsWith(soDig(num)));
+  return f?(String(f.NOME_LOJA||'').trim()||String(f.RAZAO_SOCIAL||'').trim()||num):(num||cnpj||'?'); }
+function faCCBate(ccs,nome){ const n=faNN(nome); if(!n) return false; return ccs.some(c=>{ const x=faNN(c); return x&&(x===n||x.includes(n)||n.includes(x)); }); }
+function faEhProduto(l,catInfo){ const c=String(l.CATEGORIA||'').trim(); return fnGrupoCat(catInfo[up(c)])==='PRODUTOS'||/TRANSPORT/i.test(semAcento(c)); }
 function faturarDados(){
-  const hoje=mesKey(new Date()); const q=semAcento(PF2.q).trim();
-  const forn={}; const meses=new Set();
-  (S.dados.pedidos||[]).forEach(p=>{
-    const nome=String(p.IMPORTADORA||'').trim()||'(sem fornecedor)'; if(q && !semAcento(nome).includes(q)) return;
-    const pars=parcelasPedido(p).filter(x=>PF2.anteriores||x.mes>=hoje);
+  const hoje=mesKey(new Date()); const q=semAcento(PF2.q).trim(); const meses=new Set();
+  const temF=!!(S.dados.fin&&fnFinOk(S.dados.fin)); // só quem tem o Financeiro carregado vê os já lançados
+  const catInfo={}; if(temF) fin().categorias.forEach(c=>catInfo[up(c.NOME)]=c);
+  const P=temF?fin().lanc.filter(l=>l.TIPO==='PAGAR'&&faEhProduto(l,catInfo)):[];
+  // 1) já lançados (em aberto) por mês de vencimento — vencidos entram no mês atual
+  const lanc={valor:0,meses:{},forn:{}};
+  P.filter(l=>l.STATUS!=='QUITADO').forEach(l=>{ const nome=String(l.NOME||'').trim()||'(sem nome)'; if(q&&!semAcento(nome).includes(q)) return;
+    const i=isoBR(l.VENCIMENTO); let m=i?i.slice(0,7):hoje; if(m<hoje&&!PF2.anteriores) m=hoje; const v=+l.VALOR||0;
+    lanc.valor+=v; lanc.meses[m]=(lanc.meses[m]||0)+v; meses.add(m);
+    const o=lanc.forn[up(nome)]||(lanc.forn[up(nome)]={nome,valor:0,meses:{},n:0}); o.valor+=v; o.n++; o.meses[m]=(o.meses[m]||0)+v; });
+  // 2) notas lançadas (qualquer situação) agrupadas por NF: cada nota "consome" a estimativa de UM pedido daquela filial
+  const notas={}; P.forEach(l=>{ const k=up(String(l.NOME||'').trim())+'|'+(String(l.NOTA_FISCAL||'').trim()||l.ID);
+    const n=notas[k]||(notas[k]={nome:l.NOME,nf:l.NOTA_FISCAL,data:'',ccs:new Set(),usada:{}}); fnCCParse(l.CENTRO_CUSTO).forEach(c=>n.ccs.add(c.nome));
+    const d=(fnCriadoChave(fnDataLanc(l))||'').slice(0,8)||(isoBR(l.VENCIMENTO)||'').replace(/-/g,''); if(d&&(!n.data||d<n.data)) n.data=d; });
+  const NOTAS=Object.values(notas).map(n=>({...n,ccs:[...n.ccs]}));
+  // 3) pedidos: tira as filiais já faturadas e divide o resto pelo prazo
+  const forn={}; const PEDS=(S.dados.pedidos||[]).slice().sort((a,b)=>fnCriadoChave(a.DATA).localeCompare(fnCriadoChave(b.DATA)));
+  PEDS.forEach(p=>{ const nome=String(p.IMPORTADORA||'').trim()||'(sem fornecedor)'; if(q&&!semAcento(nome).includes(q)) return;
+    const dp=(fnCriadoChave(p.DATA)||'').slice(0,8); const fil=(S.dados.pedFil||{})[p.ID];
+    const partes=fil&&Object.keys(fil).length?Object.keys(fil).map(k=>({filial:faFilNome(k),valor:+fil[k]||0})):[{filial:'',valor:+p.VALOR_TOTAL||0}];
+    const totItens=partes.reduce((s,x)=>s+x.valor,0)||1, escala=(+p.VALOR_TOTAL||0)/totItens; // ajusta à soma do pedido
+    partes.forEach(x=>{ x.valor=Math.round(x.valor*escala*100)/100;
+      const nota=NOTAS.filter(n=>!n.usada[p.ID+x.filial]&&(!dp||!n.data||n.data>=dp)&&fnFornBate(n.nome,nome)&&(!x.filial||faCCBate(n.ccs,x.filial))).sort((a,b)=>a.data.localeCompare(b.data))[0];
+      if(nota){ x.nf=nota; nota.usada[p.ID+x.filial]=1; } });
+    const resta=Math.round(partes.filter(x=>!x.nf).reduce((s,x)=>s+x.valor,0)*100)/100;
+    const pars=parcelasPedido({...p,VALOR_TOTAL:resta}).filter(x=>PF2.anteriores||x.mes>=hoje);
     const o=forn[up(nome)]||(forn[up(nome)]={nome,valor:0,meses:{},pedidos:[]});
-    o.valor+=+p.VALOR_TOTAL||0; o.pedidos.push({p,pars});
-    pars.forEach(x=>{ o.meses[x.mes]=(o.meses[x.mes]||0)+x.valor; meses.add(x.mes); });
-  });
-  const nibo={}; // linha NIBO removida
-  // sempre mostra pelo menos do mês atual até 6 meses à frente
+    o.valor+=resta; o.pedidos.push({p,pars,partes,resta});
+    pars.forEach(x=>{ if(!x.valor) return; o.meses[x.mes]=(o.meses[x.mes]||0)+x.valor; meses.add(x.mes); }); });
   const d=new Date(); for(let i=0;i<7;i++){ meses.add(mesKey(new Date(d.getFullYear(),d.getMonth()+i,1))); }
-  const L=[...meses].sort(); // preenche meses intermediários vazios
-  const cols=[]; if(L.length){ let [a,m]=L[0].split('-').map(Number); const [za,zm]=L[L.length-1].split('-').map(Number); while(a<za||(a===za&&m<=zm)){ cols.push(a+'-'+String(m).padStart(2,'0')); m++; if(m>12){m=1;a++;} } }
-  const lista=Object.values(forn).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
-  return {cols,lista,nibo};
+  const L=[...meses].sort(); const cols=[]; if(L.length){ let [a,m]=L[0].split('-').map(Number); const [za,zm]=L[L.length-1].split('-').map(Number); while(a<za||(a===za&&m<=zm)){ cols.push(a+'-'+String(m).padStart(2,'0')); m++; if(m>12){m=1;a++;} } }
+  const lista=Object.values(forn).filter(f=>f.valor>0.004||f.pedidos.some(x=>x.partes.some(y=>y.nf))).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
+  const lancForn=Object.values(lanc.forn).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
+  return {cols,lista,lanc,lancForn,temF};
 }
 function vFaturar(){
   if(!S.dados) return '<p class="muted">Carregando…</p>';
   return `<div class="slim">
-  <div class="sl-head"><h2>Pedidos a faturar</h2><span class="muted small">Valor de cada pedido dividido em parcelas pelo prazo, contado da data do pedido.</span></div>
+  <div class="sl-head"><h2>Pedidos a faturar</h2><span class="muted small">Contas a pagar já lançadas (produtos e transportadoras) + estimativa dos pedidos que ainda não chegaram.</span></div>
   <div class="sl-filtros">
     <input type="search" class="w-q" value="${esc(PF2.q)}" placeholder="Buscar fornecedor…" oninput="PF2.q=this.value;faAtualizar()">
     <label class="check small"><input type="checkbox" ${PF2.anteriores?'checked':''} onchange="PF2.anteriores=this.checked;faAtualizar()"> mostrar meses anteriores</label>
@@ -1821,25 +1851,31 @@ function vFaturar(){
     <button class="btn sec sm" onclick="faExportar()">Excel</button><button class="btn sec sm" onclick="exportarPDF(faExportar,'Pedidos a faturar')">PDF</button>
   </div>
   <div class="tw sl-tab fa-tab"><table id="tbFat">${faTabela()}</table></div>
-  <p class="small muted" style="margin-top:6px">Clique no fornecedor para ver cada pedido e as parcelas. Prazo lido do campo "Prazo acordado", cada 30 dias = 1 mês após o mês do pedido (ou a partir do "1º pagamento" definido no pedido): "30/60/90 dias" = 3 parcelas · "60 dias" = 1 parcela em 2 meses · "3x" = 30/60/90 · sem número = no mês do pedido.</p>
+  <p class="small muted" style="margin-top:6px"><b>Pedidos já lançados</b>: contas a pagar em aberto das categorias do grupo "Produtos" e das transportadoras, pelo vencimento (as vencidas aparecem no mês atual). <b>Pedidos a chegar</b>: valor de cada pedido dividido pelo prazo; quando a nota do fornecedor é lançada em contas a pagar para uma filial (pelo centro de custo), a estimativa daquela filial sai e passa a valer o valor real. Clique nas linhas para abrir os detalhes.</p>
   </div>`;
 }
 function faTabela(){
-  const {cols,lista,nibo}=faturarDados();
+  const {cols,lista,lanc,lancForn,temF}=faturarDados();
   const totPed={}; lista.forEach(f=>cols.forEach(c=>{ totPed[c]=(totPed[c]||0)+(f.meses[c]||0); }));
-  const valorTot=lista.reduce((s,f)=>s+f.valor,0);
-  const cel=v=>v?fR(v):'';
-  const k=n=>escJs(n);
-  return `<thead><tr><th>Fornecedor</th><th class="n">Pedido</th>${cols.map(c=>`<th class="n">${mesNome(c)}</th>`).join('')}</tr></thead>
+  const valPed=lista.reduce((s,f)=>s+f.valor,0);
+  const cel=v=>v&&Math.abs(v)>0.004?fR(v):''; const k=n=>escJs(n); const nc=cols.length+2;
+  const abL=PF2.abertos['__LANC__'];
+  return `<thead><tr><th>Fornecedor</th><th class="n">Valor</th>${cols.map(c=>`<th class="n">${mesNome(c)}</th>`).join('')}</tr></thead>
   <tbody>
-    <tr class="fa-tot fa-total"><td><b>TOTAL</b></td><td></td>${cols.map(c=>`<td class="n"><b>${cel(totPed[c]||0)}</b></td>`).join('')}</tr>
-    <tr class="fa-sep"><td colspan="${cols.length+2}"></td></tr>
+    <tr class="fa-tot fa-total"><td><b>TOTAL</b></td><td class="n"><b>${fR(lanc.valor+valPed)}</b></td>${cols.map(c=>`<td class="n"><b>${cel((lanc.meses[c]||0)+(totPed[c]||0))}</b></td>`).join('')}</tr>
+    <tr class="fa-sep"><td colspan="${nc}"></td></tr>
+    ${temF?`<tr class="clk fa-grupo${abL?' fa-ab':''}" onclick="PF2.abertos['__LANC__']=!PF2.abertos['__LANC__'];faAtualizar()"><td><span class="rr-car">${abL?'▾':'▸'}</span><b>📄 PEDIDOS JÁ LANÇADOS</b> <span class="muted small">contas a pagar em aberto · ${lancForn.length} fornecedor(es)</span></td><td class="n"><b>${fR(lanc.valor)}</b></td>${cols.map(c=>`<td class="n"><b>${cel(lanc.meses[c])}</b></td>`).join('')}</tr>
+    ${abL?lancForn.map(f=>`<tr class="fa-ped"><td>${esc(f.nome)} <span class="muted small">${f.n} parcela(s)</span></td><td class="n">${fR(f.valor)}</td>${cols.map(c=>`<td class="n">${cel(f.meses[c])}</td>`).join('')}</tr>`).join(''):''}`
+    :`<tr><td colspan="${nc}" class="muted small">Sem acesso ao Financeiro: aparecem só as estimativas dos pedidos.</td></tr>`}
+    <tr class="fa-grupo"><td><b>🚚 PEDIDOS A CHEGAR</b> <span class="muted small">estimativa pelo valor e prazo do pedido</span></td><td class="n"><b>${fR(valPed)}</b></td>${cols.map(c=>`<td class="n"><b>${cel(totPed[c])}</b></td>`).join('')}</tr>
     ${lista.map(f=>{ const ab=PF2.abertos[up(f.nome)];
       return `<tr class="clk${ab?' fa-ab':''}" onclick="PF2.abertos['${k(up(f.nome))}']=!PF2.abertos['${k(up(f.nome))}'];faAtualizar()"><td><span class="rr-car">${ab?'▾':'▸'}</span><b>${esc(f.nome)}</b> <span class="muted small">${f.pedidos.length} pedido(s)</span></td><td class="n">${fR(f.valor)}</td>${cols.map(c=>`<td class="n">${cel(f.meses[c])}</td>`).join('')}</tr>`
-      + (ab ? f.pedidos.map(({p,pars})=>{ const m={}; pars.forEach(x=>m[x.mes]=(m[x.mes]||0)+x.valor);
-          return `<tr class="fa-ped"><td title="Prazo: ${esc(p.PRAZO)}">Pedido ${esc(p.NUMERO)} · ${esc(p.DATA)} · <span class="muted">${esc(p.PRAZO)||'sem prazo'} → ${prazoDias(p.PRAZO).length} parc.</span>
-            <div class="fa-ini" onclick="event.stopPropagation()"><span>1º pagamento:</span>${selMesAno(p.INICIO_PAGTO,`faSalvarInicio('${esc(p.ID)}',this)`)}</div></td><td class="n">${fR(+p.VALOR_TOTAL)}</td>${cols.map(c=>`<td class="n">${cel(m[c])}</td>`).join('')}</tr>`; }).join('') : '');
-    }).join('') || `<tr><td colspan="${cols.length+2}" class="muted">Nenhum pedido gerado em "Pedidos".</td></tr>`}
+      + (ab ? f.pedidos.map(({p,pars,partes,resta})=>{ const m={}; pars.forEach(x=>m[x.mes]=(m[x.mes]||0)+x.valor);
+          const fat=partes.filter(x=>x.nf), falta=partes.filter(x=>!x.nf);
+          const det=partes.length>1||fat.length?`<div class="small" style="margin-top:2px">${fat.length?`<span class="ok">✓ já lançado: ${fat.map(x=>esc(x.filial||'pedido')+(x.nf.nf?' (NF '+esc(x.nf.nf)+')':'')).join(', ')}</span>`:''}${fat.length&&falta.length?' · ':''}${falta.length?`<span class="muted">a chegar: ${falta.map(x=>esc(x.filial||'pedido')+' '+fR(x.valor)).join(', ')}</span>`:''}</div>`:'';
+          return `<tr class="fa-ped"><td title="Prazo: ${esc(p.PRAZO)}">Pedido ${esc(p.NUMERO)} · ${esc(p.DATA)} · <span class="muted">${esc(p.PRAZO)||'sem prazo'} → ${prazoDias(p.PRAZO).length} parc.</span>${resta+0.004<(+p.VALOR_TOTAL||0)?` · <span class="muted small">pedido ${fR(+p.VALOR_TOTAL)}</span>`:''}${det}
+            <div class="fa-ini" onclick="event.stopPropagation()"><span>1º pagamento:</span>${selMesAno(p.INICIO_PAGTO,`faSalvarInicio('${esc(p.ID)}',this)`)}</div></td><td class="n">${fR(resta)}</td>${cols.map(c=>`<td class="n">${cel(m[c])}</td>`).join('')}</tr>`; }).join('') : '');
+    }).join('') || `<tr><td colspan="${nc}" class="muted">Nenhum pedido a chegar.</td></tr>`}
   </tbody>`;
 }
 function faAtualizar(){ const t=document.getElementById('tbFat'); if(!t) return; t.innerHTML=faTabela(); ajustarTabelas(t.parentElement.parentElement); }
@@ -1849,11 +1885,13 @@ async function faSalvarNibo(mes,inp){
   try{ await api('salvarNibo',{mes,valor:v}); toast('NIBO '+mesNome(mes)+' salvo'); }catch(e){ S.dados.nibo=antes; faAtualizar(); toast('Erro: '+e.message,6000); }
 }
 function faExportar(){
-  const {cols,lista,nibo}=faturarDados(); const rows=[];
+  const {cols,lista,lanc,lancForn}=faturarDados(); const rows=[];
   const totPed={}; lista.forEach(f=>cols.forEach(c=>{ totPed[c]=(totPed[c]||0)+(f.meses[c]||0); }));
-  const linha=(nome,ped,fn)=>{ const o={'':nome,'PEDIDO':ped}; cols.forEach(c=>o[mesNome(c)]=fn(c)||''); rows.push(o); };
-  linha('TOTAL','',c=>totPed[c]?+totPed[c].toFixed(2):'');
-  rows.push({}); lista.forEach(f=>linha(f.nome,+f.valor.toFixed(2),c=>f.meses[c]?+f.meses[c].toFixed(2):''));
+  const n2=v=>v?+(+v).toFixed(2):'';
+  const linha=(nome,val,fn)=>{ const o={'':nome,'VALOR':n2(val)}; cols.forEach(c=>o[mesNome(c)]=n2(fn(c))); rows.push(o); };
+  linha('TOTAL',lanc.valor+lista.reduce((s,f)=>s+f.valor,0),c=>(lanc.meses[c]||0)+(totPed[c]||0)); rows.push({});
+  linha('PEDIDOS JÁ LANÇADOS (contas a pagar)',lanc.valor,c=>lanc.meses[c]); lancForn.forEach(f=>linha('   '+f.nome,f.valor,c=>f.meses[c])); rows.push({});
+  linha('PEDIDOS A CHEGAR (estimativa)',lista.reduce((s,f)=>s+f.valor,0),c=>totPed[c]); lista.forEach(f=>linha('   '+f.nome,f.valor,c=>f.meses[c]));
   const ws=XLSX.utils.json_to_sheet(rows); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'A faturar'); XLSX.writeFile(wb,'pedidos-a-faturar-'+hojeBR().replace(/\//g,'-')+'.xlsx');
 }
 
