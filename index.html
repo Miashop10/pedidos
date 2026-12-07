@@ -166,6 +166,7 @@ tr.fn-sel td{background:var(--acc-soft)!important}
 .fn-lote-l .off{opacity:.35;pointer-events:none}
 .fnd-bol{margin-bottom:12px;padding:14px;font-size:14px;border-color:#9fb3d9;background:#f3f6fc}
 .fnd-bolinfo{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:-4px 0 12px;font-size:13px;line-height:1.7}
+.cc-somou{outline:2px solid var(--ok,#2e7d32);border-radius:8px;transition:outline .3s}
 .fnd-parc{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.fnd-parc span{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:1px 8px;font-size:12px}
 .fn-pend{align-self:center;margin-left:12px;font-size:12px;font-weight:700;color:var(--acc-ink);background:var(--acc-soft);border-radius:20px;padding:3px 10px}
 .fnd-pt{width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px;background:var(--card)}.fnd-pt th,.fnd-pt td{border:1px solid var(--line);padding:3px 6px;text-align:left}.fnd-pt th.n,.fnd-pt td.n{text-align:right}.fnd-pt input{padding:2px 4px;font-size:12.5px;height:26px}
@@ -2410,7 +2411,7 @@ function fnAbrirLanc(id,tipo,pre,exId){
           <label class="fnd-rd"><input type="radio" name="fmModo" value="val" onchange="FN.dr.modo='val';fnDrRecalc()"> Valor</label></div>
         <p class="small muted" style="margin:4px 0 8px">Divida o lançamento entre um ou mais centros de custo. A soma precisa dar 100%. Se o valor mudar depois, cada centro mantém o seu percentual.</p>
         <label class="fnd-drop" id="fmDrop" ondragover="event.preventDefault();this.classList.add('on')" ondragleave="this.classList.remove('on')" ondrop="event.preventDefault();this.classList.remove('on');if(event.dataTransfer.files.length) fnDrPdfs(event.dataTransfer.files)">
-          <input type="file" accept=".pdf,.xlsx,.xls,.csv" multiple class="hide" onchange="if(this.files.length) fnDrPdfs(this.files); this.value=''">📎 <b>Arraste aqui o PDF da distribuição</b> <span class="muted">ou clique para escolher — preenche os centros de custo sozinho</span></label>
+          <input type="file" accept=".pdf,.xlsx,.xls,.csv" multiple class="hide" onchange="if(this.files.length) fnDrPdfs(this.files); this.value=''">📎 <b>Arraste aqui o PDF da distribuição</b> <span class="muted">ou clique para escolher — preenche os centros de custo sozinho</span></label><div id="fmAnexos"></div>
         <div id="fmCCs">${(ccs.length?ccs:[{nome:'',pct:100}]).map(fnDrLinhaCC).join('')}</div>
         <button class="btn ghost sm" onclick="fnDrAddCC()">+ Adicionar centro de custo</button>
         <div class="small" id="fmCCSoma" style="margin-top:6px"></div>
@@ -2425,7 +2426,17 @@ function fnAbrirLanc(id,tipo,pre,exId){
   requestAnimationFrame(()=>dr.classList.add('on')); fnDrRecalc(); fnDrFP();
   setTimeout(()=>{ const e=document.getElementById(l.VENCIMENTO&&!l._dup?'fmNome':'fmVenc'); if(e) e.focus(); },120);
 }
-function fnDrLinhaCC(c){ return `<div class="fnd-ccl${c.cod?' cod':''}${c.cod&&!c.nome?' falta':''}" ${c.pct!=null&&c.pct!==''&&isFinite(+c.pct)?`data-pct="${+c.pct}"`:''} ${c.cod?`data-cod="${esc(c.cod)}" data-ini="${esc(c.nome||'')}"`:''}><div class="cc-nw">${c.cod?`<span class="cc-cod" title="Código no anexo">${esc(c.cod)}</span>`:''}<input class="cc-n" list="dlFnCC" value="${esc(c.nome||'')}" placeholder="${c.cod?'Escolha o centro de custo de “'+esc(c.cod)+'”…':'Selecione ou digite um centro de custo…'}" oninput="this.closest('.fnd-ccl').classList.toggle('falta',!this.value.trim()&&!!this.closest('.fnd-ccl').dataset.cod)"></div>
+// escolheu para uma linha (ex.: funcionário não identificado) um centro de custo que já está na lista: soma o % na linha que já existe e tira esta
+function fnDrCCJuntar(inp){ const r=inp.closest('.fnd-ccl'); if(!r) return; const v=inp.value.trim(); if(!v) return;
+  const C=fnCentros(), canon=C.find(c=>up(c)===up(v)); if(!canon) return; inp.value=canon;
+  const outra=[...document.querySelectorAll('#fmCCs .fnd-ccl')].find(x=>x!==r&&up(x.querySelector('.cc-n').value.trim())===up(canon)); if(!outra) { fnDrRecalc(); return; }
+  const pc=x=>{ const i=x.querySelector('.cc-p'); return x.dataset.pct!=null&&i.value!==''?+x.dataset.pct:(numBR(i.value)||0); };
+  const soma=Math.round((pc(outra)+pc(r))*1e6)/1e6; outra.dataset.pct=String(soma); outra.querySelector('.cc-p').value=fN(soma,2);
+  if(r.dataset.cod){ FN.dr.aliasPend=FN.dr.aliasPend||[]; FN.dr.aliasPend.push({codigo:r.dataset.cod,centro:canon,ini:r.dataset.ini||''}); } // lembra para os próximos meses
+  const quem=r.dataset.cod||'linha'; r.remove(); outra.classList.add('cc-somou'); setTimeout(()=>outra.classList.remove('cc-somou'),1500);
+  const modo=(document.querySelector('input[name=fmModo]:checked')||{}).value; fnDrRecalc(modo==='val'?null:outra.querySelector('.cc-p'));
+  toast(`${quem} somado em ${canon}: agora ${fN(soma,2)}%`,3500); }
+function fnDrLinhaCC(c){ return `<div class="fnd-ccl${c.cod?' cod':''}${c.cod&&!c.nome?' falta':''}" ${c.pct!=null&&c.pct!==''&&isFinite(+c.pct)?`data-pct="${+c.pct}"`:''} ${c.cod?`data-cod="${esc(c.cod)}" data-ini="${esc(c.nome||'')}"`:''}><div class="cc-nw">${c.cod?`<span class="cc-cod" title="Código no anexo">${esc(c.cod)}</span>`:''}<input class="cc-n" list="dlFnCC" value="${esc(c.nome||'')}" placeholder="${c.cod?'Escolha o centro de custo de “'+esc(c.cod)+'”…':'Selecione ou digite um centro de custo…'}" oninput="this.closest('.fnd-ccl').classList.toggle('falta',!this.value.trim()&&!!this.closest('.fnd-ccl').dataset.cod)" onchange="fnDrCCJuntar(this)"></div>
   <div class="fnd-pv"><input class="cc-p" inputmode="decimal" value="${c.pct!=null&&c.pct!==''?fN(+c.pct,2):''}" placeholder="0,00" oninput="fnDrRecalc(this)"><i>%</i></div>
   <div class="fnd-pv"><i>R$</i><input class="cc-v" inputmode="decimal" placeholder="0,00" oninput="fnDrRecalc(this)"></div>
   <button class="ib del" title="Remover" onclick="this.parentNode.remove();fnDrRecalc()">✕</button></div>`; }
@@ -2529,9 +2540,20 @@ function fnCCDoFuncionario(nome){ const n=faNN(nome); if(!n) return ''; let best
 async function fnDrPdfs(files){ files=[...files]; if(!files.length) return;
   const box=document.getElementById('fmDrop'); box.classList.add('lendo'); const txt=box.innerHTML; box.innerHTML='Lendo '+files.length+' arquivo(s)…';
   try{
-    const R=[]; for(const f of files){ if(!/\.pdf$/i.test(f.name)){ R.push({f,r:null}); continue; } let r=await fnLerFGTS(f).catch(()=>null); if(!r) r=await fnLerConsig(f).catch(()=>null); R.push({f,r}); }
-    if(!R.some(x=>x.r)){ box.classList.remove('lendo'); box.innerHTML=txt; for(const x of R) await fnDrPdf(x.f); return; } // não é FGTS/consignado: leitura de distribuição de sempre
-    R.filter(x=>!x.r).forEach(x=>toast(x.f.name+': não é relatório do FGTS nem de consignados — ignorei',6000));
+    const R0=[]; for(const f of files){ if(!/\.pdf$/i.test(f.name)){ R0.push({f,r:null}); continue; } let r=await fnLerFGTS(f).catch(()=>null); if(!r) r=await fnLerConsig(f).catch(()=>null); R0.push({f,r}); }
+    if(!R0.some(x=>x.r)){ box.classList.remove('lendo'); box.innerHTML=txt; for(const x of R0) await fnDrPdf(x.f); return; } // não é FGTS/consignado: leitura de distribuição de sempre
+    R0.filter(x=>!x.r).forEach(x=>toast(x.f.name+': não é relatório do FGTS nem de consignados — ignorei',6000));
+    // os relatórios se ACUMULAM: anexar o 2º soma com o 1º (o mesmo arquivo de novo substitui)
+    const A=FN.dr.anexos=FN.dr.anexos||[]; R0.filter(x=>x.r).forEach(x=>{ const i=A.findIndex(a=>a.nome===x.f.name); if(i>=0) A[i]={nome:x.f.name,r:x.r}; else A.push({nome:x.f.name,r:x.r}); });
+    box.classList.remove('lendo'); box.innerHTML=txt; fnDrAnexosCalc();
+  }catch(e){ toast('Erro ao ler os relatórios: '+e.message,7000); box.classList.remove('lendo'); box.innerHTML=txt; }
+}
+function fnDrAnexosTira(i){ if(!FN.dr||!FN.dr.anexos) return; FN.dr.anexos.splice(i,1); fnDrAnexosCalc(); }
+function fnDrAnexosCalc(){
+  const A=(FN.dr&&FN.dr.anexos)||[], lst=document.getElementById('fmAnexos');
+  if(lst) lst.innerHTML=A.length?`<div class="small" style="margin-top:6px">${A.map((a,i)=>`<span class="tag" style="margin:2px 4px 2px 0">${a.r.tipo==='fgts'?'FGTS':'Consignado'} · ${esc(a.nome)} · ${fR(a.r.tipo==='fgts'?Object.values(a.r.est).reduce((x,y)=>x+y,0):Object.values(a.r.trab).reduce((x,y)=>x+y.v,0))} <a href="#" onclick="event.preventDefault();fnDrAnexosTira(${i})" title="Tirar este relatório">✕</a></span>`).join('')}${A.length>1?' <b>somados</b>':''}</div>`:'';
+  if(!A.length) return;
+  try{ const R=A.map(a=>({f:{name:a.nome},r:a.r}));
     const ccCnpj={}; fin().centros.forEach(c=>{ const d=soDig(c.CNPJ); if(d) ccCnpj[d]=c.NOME; });
     (S.dados.filiais||[]).forEach(x=>{ const d=soDig(x.CNPJ), n=String(x.NOME_LOJA||'').trim(); if(d&&n&&!ccCnpj[d]){ const cc=fnCentros().find(c=>faNN(c)===faNN(n)); if(cc) ccCnpj[d]=cc; } });
     const fmt=c=>c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,'$1.$2.$3/$4-$5');
@@ -2543,23 +2565,22 @@ async function fnDrPdfs(files){ files=[...files]; if(!files.length) return;
     CS.forEach(c=>Object.values(c.trab).forEach(t=>{ totCS+=t.v; const ce=cpfEst[t.cpf];
       if(ce){ add(fmt(ce),ccCnpj[ce]||fnCCDoCodigo(fmt(ce))||'',t.v); return; }                       // pelo relatório do FGTS (mesmo CPF)
       const cc=fnCCDoFuncionario(t.nome)||fnCCDoCodigo(t.nome); if(cc){ porNome++; add(t.nome,cc,t.v); return; } // pelo último pagamento lançado com o nome dele
-      semFilial++; add(t.nome||fmt(t.cpf),'',t.v); }));
+      semFilial++; add(t.nome||('CPF '+String(t.cpf).replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/,'$1.$2.$3-$4')),'',t.v); }));
     const tot=Math.round((totFG+totCS)*100)/100; if(!tot) throw new Error('sem valores nos relatórios');
     const lin=Object.values(ag).map(o=>({cod:o.cod,nome:o.nome,pct:Math.round(o.v/tot*100*1e6)/1e6}));
     lin.sort((a,b)=>(a.nome?0:1)-(b.nome?0:1)||(a.nome||a.cod).localeCompare(b.nome||b.cod,'pt-BR'));
     document.getElementById('fmCCs').innerHTML=lin.map(fnDrLinhaCC).join('');
     FN.dr.modo='pct'; const rp=document.querySelector('input[name=fmModo][value=pct]'); if(rp) rp.checked=true;
-    const v=document.getElementById('fmValor'); if(v&&!numBR(v.value)) v.value=fN(tot,2);
+    const v=document.getElementById('fmValor'); if(v&&(!numBR(v.value)||(FN.dr.valorAuto!=null&&Math.abs(numBR(v.value)-FN.dr.valorAuto)<0.005))){ v.value=fN(tot,2); FN.dr.valorAuto=tot; } // atualiza se o valor foi o sistema que pôs
     const nm=document.getElementById('fmNome'); if(nm&&!nm.value.trim()) nm.value='FGTS';
     const comp=[...new Set([...FG,...CS].map(x=>x.comp).filter(Boolean))].join(' + ');
-    const ds=document.getElementById('fmDesc'); if(ds&&!ds.value.trim()) ds.value=(FG.length?'FGTS':'')+(FG.length&&CS.length?' + ':'')+(CS.length?'CONSIGNADO':'')+(comp?' '+comp:'');
+    const ds=document.getElementById('fmDesc'); if(ds&&(!ds.value.trim()||ds.value===FN.dr.descAuto)) ds.value=FN.dr.descAuto=(FG.length?'FGTS':'')+(FG.length&&CS.length?' + ':'')+(CS.length?'CONSIGNADO':'')+(comp?' '+comp:'');
     fnDrRecalc(); const falta=lin.filter(c=>!c.nome).length, vl=numBR((v||{}).value||'');
     const conf=FG.filter(g=>g.totGuia&&Math.abs(g.totGuia-Object.values(g.est).reduce((a,b)=>a+b,0))>0.02).length?' · ⚠ a soma das filiais não bate com o "Total FGTS" do relatório':'';
     toast(`${FG.length?'FGTS '+fR(totFG):''}${FG.length&&CS.length?' + ':''}${CS.length?'Consignado '+fR(totCS):''} = ${fR(tot)} · ${lin.length} centro(s) de custo${conf}`
       +(porNome?` · ${porNome} funcionário(s) pela filial do último pagamento`:'')+(vl&&Math.abs(vl-tot)>0.009?` · o valor do lançamento (${fR(vl)}) é diferente: dividido pelo % de cada filial`:'')
       +(falta?` · escolha o centro de custo de ${falta} linha(s) em amarelo (fica gravado para os próximos)`:''),10000);
-  }catch(e){ toast('Erro ao ler os relatórios: '+e.message,7000); }
-  box.classList.remove('lendo'); box.innerHTML=txt;
+  }catch(e){ toast('Erro ao somar os relatórios: '+e.message,7000); }
 }
 async function fnDrPdf(f){
   const box=document.getElementById('fmDrop'); box.classList.add('lendo'); const txt=box.innerHTML; box.innerHTML='Lendo '+esc(f.name)+'…';
@@ -2646,7 +2667,7 @@ async function fnSalvarLancDr(){
   const d={tipo,vencimento:brISO(g('fmVenc')),nome:g('fmNome'),descricao:g('fmDesc'),notaFiscal:g('fmNF'),categoria:g('fmCat'),valor:numBR(g('fmValor')),formaPagamento:(document.querySelector('input[name=fmFP]:checked')||{}).value||'CONTA CORRENTE',obs:g('fmObs'),codBarras:soDig(g('fmCB'))};
   const err=fnValidar(d); if(err){ toast(err); return; }
   if(document.querySelector('#fmCCs .fnd-ccl.falta')){ toast('Escolha o centro de custo dos códigos em amarelo (ou remova a linha)',6000); return; }
-  const aliases=[...document.querySelectorAll('#fmCCs .fnd-ccl[data-cod]')].map(r=>({codigo:r.dataset.cod,centro:r.querySelector('.cc-n').value.trim(),ini:r.dataset.ini})).filter(a=>a.centro&&up(a.centro)!==up(a.ini));
+  const aliases=[...document.querySelectorAll('#fmCCs .fnd-ccl[data-cod]')].map(r=>({codigo:r.dataset.cod,centro:r.querySelector('.cc-n').value.trim(),ini:r.dataset.ini})).concat((FN.dr&&FN.dr.aliasPend)||[]).filter(a=>a.centro&&up(a.centro)!==up(a.ini));
   const cc=fnDrLerCC(); const soma=cc.reduce((s,c)=>s+c.pct,0);
   if(cc.length&&Math.abs(soma-100)>=0.01){ toast(`Centros de custo somam ${fN(soma,2)}% — precisa dar 100%`,5000); return; }
   if(new Set(cc.map(c=>up(c.nome))).size<cc.length){ toast('Centro de custo repetido'); return; }
