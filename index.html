@@ -4060,21 +4060,29 @@ function fnLerTodasAbas(file){ return new Promise((res,rej)=>{ const r=new FileR
 async function fnAntecipArquivos(files){
   for(const f of [...files]){ try{ const rows=await fnLerTodasAbas(f); const H=rows.map(r=>r.map(c=>semAcento(c)).join('|')); const nm=semAcento(f.name).replace(/[^A-Z]/g,'');
       // reconhece pelo cabeçalho (em qualquer aba do arquivo) ou pelo nome do arquivo
-      const ehCon=H.some(h=>h.includes('VALOR LIQUIDO NEGOCIADO'))||(/NEGOCIACOESCONSOLIDADO/.test(nm)&&!H.some(h=>h.includes('VALOR DA UR')));
-      const ehDet=H.some(h=>h.includes('VALOR DA UR'))||(/NEGOCIACOESDETALHADO/.test(nm)&&H.some(h=>h.includes('CONTRATO REGISTRADORA')));
-      if(ehCon){ if(!H.some(h=>h.includes('VALOR LIQUIDO NEGOCIADO'))){ toast(f.name+': o arquivo Consolidado não tem nenhuma negociação no período',7000); continue; } AN.con=fnAntecipCon(rows,f.name); }
+      const temLiq=H.some(h=>h.includes('VALOR LIQUIDO NEGOCIADO')||(h.split('|').some(x=>x.trim()==='VALOR LIQUIDO')&&h.includes('DATA DA CONTRATACAO')));
+      const temDet=H.some(h=>h.includes('VALOR DA UR')||h.includes('VALOR ATUAL DO CONTRATO')||h.includes('VALOR BRUTO POR UR'));
+      const ehCon=temLiq||(/NEGOCIACOESCONSOLIDADO/.test(nm)&&!temDet);
+      const ehDet=!temLiq&&(temDet||(/NEGOCIACOESDETALHADO/.test(nm)&&H.some(h=>h.includes('CONTRATO REGISTRADORA'))));
+      if(ehCon){ if(!temLiq){ toast(f.name+': o arquivo Consolidado não tem nenhuma negociação no período',7000); continue; } AN.con=fnAntecipCon(rows,f.name); }
       else if(ehDet) AN.det=fnAntecipDet(rows,f.name);
       else if(/NEGOCIACOESDETALHADO/.test(nm)) toast(f.name+': o arquivo Detalhado não tem nenhuma negociação (veio sem a tabela de contratos) — confira o período no site da registradora',8000);
       else toast(f.name+': não reconheci (esperava Negociações Consolidado ou Detalhado)',7000);
     }catch(e){ toast(f.name+': '+e.message,7000); } }
   fnAntecipCruzar(); fnAtualizar();
 }
-function fnAntecipCon(rows,nome){ const hi=rows.findIndex(r=>r.some(c=>semAcento(c).includes('VALOR LIQUIDO NEGOCIADO'))); const h=rows[hi].map(c=>semAcento(c).trim());
-  const col=t=>h.findIndex(x=>x===t||x.startsWith(t)); const cD=col('DATA DA CONTRATACAO'), cB=col('VALOR ATUAL'), cL=col('VALOR LIQUIDO NEGOCIADO'), cR=col('CONTRATO REGISTRADORA');
+// Consolidado: modelo antigo ("VALOR LIQUIDO NEGOCIADO"/"CONTRATO REGISTRADORA") e novo de 12/2026 ("VALOR LÍQUIDO" na coluna P / "CONTRATO")
+function fnAntecipCon(rows,nome){ const temH=r=>{ const t=r.map(c=>semAcento(c).trim()); return t.includes('VALOR LIQUIDO NEGOCIADO')||(t.includes('VALOR LIQUIDO')&&t.some(x=>x.startsWith('DATA DA CONTRATACAO'))); };
+  const hi=rows.findIndex(temH); const h=rows[hi].map(c=>semAcento(c).trim());
+  const col=t=>h.findIndex(x=>x===t||x.startsWith(t)), ex=t=>h.indexOf(t); const cD=col('DATA DA CONTRATACAO'), cB=ex('VALOR ATUAL')>=0?ex('VALOR ATUAL'):col('VALOR ATUAL');
+  const cL=ex('VALOR LIQUIDO NEGOCIADO')>=0?ex('VALOR LIQUIDO NEGOCIADO'):ex('VALOR LIQUIDO'), cR=col('CONTRATO REGISTRADORA')>=0?col('CONTRATO REGISTRADORA'):ex('CONTRATO');
   const out=[]; rows.slice(hi+1).forEach(r=>{ const d=fnDataExtrato(r[cD]); const l=fnNumExtrato(r[cL]); if(!/\d{2}\/\d{2}\/\d{4}/.test(d)||!l) return; out.push({data:d,bruto:fnNumExtrato(r[cB]),liquido:Math.round(l*100)/100,contrato:String(r[cR]||'').trim()}); });
   return {nome,rows:out}; }
-function fnAntecipDet(rows,nome){ let hi=rows.findIndex(r=>r.some(c=>semAcento(c).includes('VALOR DA UR'))); if(hi<0) hi=rows.findIndex(r=>r.some(c=>semAcento(c).includes('CONTRATO REGISTRADORA'))); const h=rows[hi].map(c=>semAcento(c).trim());
-  const col=t=>h.findIndex(x=>x===t||x.startsWith(t)); const cC=h.findIndex(x=>x.includes('CNPJ')), cK=col('CONTRATO REGISTRADORA'); let cV=h.findIndex(x=>x.includes('VALOR DA UR')); if(cV<0) cV=h.map(x=>x.includes('VALOR')).lastIndexOf(true);
+// Detalhado: modelo antigo ("VALOR DA UR"/"CONTRATO REGISTRADORA") e novo de 12/2026 ("VALOR BRUTO POR UR"/"CONTRATO"); vale a linha "VALOR ATUAL DO CONTRATO"
+function fnAntecipDet(rows,nome){ const T=r=>r.map(c=>semAcento(c).trim());
+  let hi=rows.findIndex(r=>T(r).some(x=>x.includes('VALOR DA UR'))); if(hi<0) hi=rows.findIndex(r=>T(r).some(x=>x.includes('CONTRATO REGISTRADORA'))); if(hi<0) hi=rows.findIndex(r=>{ const t=T(r); return t.includes('CONTRATO')&&t.some(x=>x.includes('CNPJ')); });
+  const h=T(rows[hi]);
+  const col=t=>h.findIndex(x=>x===t||x.startsWith(t)); const cC=h.findIndex(x=>x.includes('CNPJ')), cK=col('CONTRATO REGISTRADORA')>=0?col('CONTRATO REGISTRADORA'):h.indexOf('CONTRATO'); let cV=h.findIndex(x=>x.includes('VALOR DA UR')); if(cV<0) cV=h.findIndex(x=>x.includes('VALOR BRUTO')); if(cV<0) cV=h.map(x=>x.includes('VALOR')).lastIndexOf(true);
   const cnpj={}, bruto={}; let atual='';
   rows.slice(hi+1).forEach(r=>{ const a=r.map(c=>semAcento(c)).join('|'); if(a.includes('VALOR ATUAL DO CONTRATO')){ const v=fnNumExtrato(r[cV]!==''&&r[cV]!=null?r[cV]:r.filter(x=>x!==''&&x!=null).slice(-1)[0]); if(atual) bruto[atual]=Math.round(v*100)/100; return; }
     const k=String(r[cK]||'').trim(); if(!k) return; atual=k; if(r[cC]) cnpj[k]=soDig(r[cC]); });
