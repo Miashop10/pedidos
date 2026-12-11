@@ -2926,7 +2926,7 @@ function fnDRECalc(meses,realizado,part){
     const v=(+(realizado?l.VALOR_PAGO:l.VALOR)||0)*(FN.dreCC?fnCCPeso(l,FN.dreCC):1); const nome=String(l.CATEGORIA||'').trim()||'Sem categoria';
     const gc=fnGrupoCat(catInfo[up(nome)]); if((gc==='PARTICULAR')!==!!part) return;
     let g=l.TIPO==='RECEBER'?'A':(gc==='FOLHA'?'C':gc==='PRODUTOS'?'D':gc==='MONTAGEM'?'E':'B'); if(part&&g!=='A') g='B';
-    let vv=v; if(part&&fnEhAplicacao(nome)){ g='C'; if(l.TIPO!=='RECEBER') vv=-v; } // particular: aplicações têm resultado próprio (resgate +, aplicação −)
+    let vv=v; if(part&&fnEhAplicacao(nome)){ g='C'; if(l.TIPO==='RECEBER') vv=-v; } // particular: aplicações têm resultado próprio (aplicação +, resgate −) = saldo aplicado
     itens.push({l,g,nome,m,v:vv}); const o=grupos[g][nome]||(grupos[g][nome]={}); o[m]=(o[m]||0)+vv; });
   const soma=g=>{ const t={}; Object.values(grupos[g]).forEach(o=>meses.forEach(m=>t[m]=(t[m]||0)+(o[m]||0))); return t; };
   const T={A:soma('A'),B:soma('B'),C:soma('C'),D:soma('D'),E:soma('E')}; T.BC={}; T.F={}; T.G={}; T.R={};
@@ -2947,12 +2947,12 @@ function fnTabelaDRE(meses,part){
   const nomes=g=>[...new Set([...Object.keys(R.grupos[g]),...Object.keys(P.grupos[g])])].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const rotulo=(t,letra,g)=>`<span class="dre-tg" onclick="fnDREToggle(this,'m${part?'p':''}','${g}')" title="Mostrar/ocultar categorias"><span class="dre-bx">${ab(g)?'−':'+'}</span>${t} <span class="dre-letra">(${letra})</span></span><div class="dre-sub-l">Agendado</div>`;
   const grupo=(t,letra,g,neg)=>linha('dre-g',rotulo(t,letra,g),R.T[g],P.T[g],neg,g,'',true)
-    + nomes(g).map(n=>{ const up_=g==='A'||(g==='C'&&/RESGATE/.test(semAcento(n).toUpperCase())); return linha('dre-cat',`<span class="${up_?'dre-up':'dre-dn'}">${up_?'↑':'↓'}</span> ${esc(n)}`,R.grupos[g][n],P.grupos[g][n],neg,g,n,true,` data-g="${g}" style="${ab(g)?'':'display:none'}"`); }).join('');
+    + nomes(g).map(n=>{ const up_=g==='A'||(g==='C'&&!/RESGATE/.test(semAcento(n).toUpperCase())); return linha('dre-cat',`<span class="${up_?'dre-up':'dre-dn'}">${up_?'↑':'↓'}</span> ${esc(n)}`,R.grupos[g][n],P.grupos[g][n],neg,g,n,true,` data-g="${g}" style="${ab(g)?'':'display:none'}"`); }).join('');
   const res=(cls,t,f,o)=>linha(cls,`${t} <span class="dre-letra">${f}</span><div class="dre-sub-l">Agendado</div>`,R.T[o],P.T[o],false,'','',false);
   const cab=`<div class="dre-wrap dre"><table class="dre-t"><thead><tr><th>RESULTADO</th>${meses.map(m=>`<th class="n${m===mAt?' dre-mes':''}">${MN[+m.slice(5,7)-1]}</th>`).join('')}<th class="n">${meses[0].slice(0,4)}</th></tr></thead><tbody>`;
   if(part){ // particular: B junta todas as despesas
     return cab+grupo('RECEITAS','A','A')+grupo('DESPESAS','B','B',true)+res('dre-res','RESULTADO','(A−B)','R')
-      +'<tr class="dre-sep"><td colspan="'+(meses.length+2)+'"></td></tr>'+grupo('APLICAÇÕES (resgates − aplicações)','C','C')+res('dre-res2','RESULTADO APLICAÇÕES','(C)','C')+'</tbody></table></div>'; }
+      +'<tr class="dre-sep"><td colspan="'+(meses.length+2)+'"></td></tr>'+grupo('APLICAÇÕES (aplicações − resgates)','C','C')+res('dre-res2','RESULTADO APLICAÇÕES','(C)','C')+'</tbody></table></div>'; }
   return cab+grupo('RECEITAS OPERACIONAIS','A','A')+grupo('DESPESAS OPERACIONAIS','B','B',true)+grupo('FOLHA DE PAGAMENTO','C','C',true)
     +linha('dre-sub',`TOTAL DESPESAS OPERACIONAIS + FOLHA <span class="dre-letra">(B+C)</span><div class="dre-sub-l">Agendado</div>`,R.T.BC,P.T.BC,true,'BC','',true)
     +grupo('PRODUTOS','D','D',true)+grupo('DESPESAS MONTAGEM','E','E',true)
@@ -3584,7 +3584,7 @@ function fnDREPdf(part){
   const add=(rot,oR,oP,neg,k)=>{ const s=neg?-1:1; L.push([rot,...meses.map(m=>num(s*((oR||{})[m]||0))),num(s*tot(oR))]); tipos.push(k);
     L.push(['   agendado',...meses.map(m=>num(s*((oP||{})[m]||0))),num(s*tot(oP))]); tipos.push('ag'); };
   const grupo=(rot,g,neg)=>{ add(rot,R.T[g],P.T[g],neg,'g'); [...new Set([...Object.keys(R.grupos[g]),...Object.keys(P.grupos[g])])].sort((a,b)=>a.localeCompare(b,'pt-BR')).forEach(n=>add('   '+n,R.grupos[g][n],P.grupos[g][n],neg,'c')); };
-  if(part){ grupo('A · RECEITAS','A'); grupo('B · DESPESAS','B',true); add('RESULTADO (A−B)',R.T.R,P.T.R,false,'r'); grupo('C · APLICAÇÕES (resgates − aplicações)','C'); add('RESULTADO APLICAÇÕES (C)',R.T.C,P.T.C,false,'r'); }
+  if(part){ grupo('A · RECEITAS','A'); grupo('B · DESPESAS','B',true); add('RESULTADO (A−B)',R.T.R,P.T.R,false,'r'); grupo('C · APLICAÇÕES (aplicações − resgates)','C'); add('RESULTADO APLICAÇÕES (C)',R.T.C,P.T.C,false,'r'); }
   else { grupo('A · RECEITAS OPERACIONAIS','A'); grupo('B · DESPESAS OPERACIONAIS','B',true); grupo('C · FOLHA DE PAGAMENTO','C',true); add('TOTAL DESPESAS OPERACIONAIS + FOLHA (B+C)',R.T.BC,P.T.BC,true,'r');
     grupo('D · PRODUTOS','D',true); grupo('E · DESPESAS MONTAGEM','E',true); add('F · RESULTADO REAL (A−B−C−D−E)',R.T.F,P.T.F,false,'r'); add('G · RESULTADO OPERACIONAL (A−B−C−D)',R.T.G,P.T.G,false,'r'); }
   pdfTabelas((part?'DRE particular':'DRE Miashop')+' · '+ano+(FN.dreCC?' · centro de custo '+FN.dreCC:''),[{nome:'',linhas:L.map(r=>r.map(x=>String(x).replace(/−/g,'-')))}],(part?'dre-particular-':'dre-miashop-')+ano,
