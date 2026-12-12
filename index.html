@@ -2918,12 +2918,17 @@ const m0=meses=>meses[0].slice(0,4);
 // calcula os grupos do DRE para realizado (quitados, data do pagamento) ou agendado (em aberto, vencimento)
 // DRE particular: categorias de aplicação financeira ficam fora do resultado e ganham um resultado só delas
 const fnEhAplicacao=n=>/^(RESGATE (DE |DA )?)?APLICAC(AO|OES)$/.test(semAcento(String(n||'')).toUpperCase().trim());
+// mesma categoria escrita com maiúsculas/minúsculas diferentes vira uma linha só (nome do cadastro, senão o primeiro visto)
+FN.dreNomes={};
+function fnDRENomeCat(c,catInfo){ const t=String(c||'').replace(/\s+/g,' ').trim(); if(!t) return 'Sem categoria'; const k=up(t);
+  const ci=catInfo[k]; if(ci&&String(ci.NOME||'').trim()) return String(ci.NOME).replace(/\s+/g,' ').trim();
+  return FN.dreNomes[k]||(FN.dreNomes[k]=t); }
 function fnDRECalc(meses,realizado,part){
   const catInfo={}; fin().categorias.forEach(c=>catInfo[up(c.NOME)]=c);
   const grupos={A:{},B:{},C:{},D:{},E:{}}; const itens=[]; const key=(realizado?'r':'a')+(part?'p':''); FN.dreItens=FN.dreItens||{}; FN.dreItens[key]={itens,realizado,part};
   fin().lanc.filter(l=>(realizado?l.STATUS==='QUITADO':l.STATUS!=='QUITADO')&&(!FN.dreCC||fnCCPeso(l,FN.dreCC))).forEach(l=>{
     const d=isoBR(realizado?l.DATA_PAGAMENTO:l.VENCIMENTO); if(!d) return; const m=d.slice(0,7); if(!meses.includes(m)) return;
-    const v=(+(realizado?l.VALOR_PAGO:l.VALOR)||0)*(FN.dreCC?fnCCPeso(l,FN.dreCC):1); const nome=String(l.CATEGORIA||'').trim()||'Sem categoria';
+    const v=(+(realizado?l.VALOR_PAGO:l.VALOR)||0)*(FN.dreCC?fnCCPeso(l,FN.dreCC):1); const nome=fnDRENomeCat(l.CATEGORIA,catInfo);
     const gc=fnGrupoCat(catInfo[up(nome)]); if((gc==='PARTICULAR')!==!!part) return;
     let g=l.TIPO==='RECEBER'?'A':(gc==='FOLHA'?'C':gc==='PRODUTOS'?'D':gc==='MONTAGEM'?'E':'B'); if(part&&g!=='A') g='B';
     let vv=v; if(part&&fnEhAplicacao(nome)){ g='C'; if(l.TIPO==='RECEBER') vv=-v; } // particular: aplicações têm resultado próprio (aplicação +, resgate −) = saldo aplicado
